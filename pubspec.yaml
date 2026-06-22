@@ -1,0 +1,31 @@
+name: origami_app
+description: "A new Flutter project."
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.11.5
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  shared_preferences: ^2.2.0
+  # Đã thêm: Khai báo thư viện chọn ảnh thật từ máy ở đây (Thụt lề đúng 2 dấu cách)
+  image_picker: ^1.0.7
+  http: ^1.6.0
+  path_provider: ^2.1.5
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+
+  # Khai báo thư mục chứa hình ảnh assets của dự án
+  assets:
+    - images/
+    - images/steps/
