@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'routes/app_routes.dart'; // Import file quản lý route riêng biệt
+import 'data/theme_manager.dart';
 
 void main() {
   runApp(const MyApp());
@@ -15,8 +16,8 @@ class MyApp extends StatelessWidget {
       title: 'Ryugami',
       theme: ThemeData(
         useMaterial3: true,
-        primaryColor: const Color(0xFF6B2F68),
-        scaffoldBackgroundColor: const Color(0xFF3D2658),
+        primaryColor: ThemeManager.getGradientColors().first,
+        scaffoldBackgroundColor: ThemeManager.getGradientColors().first,
       ),
       // Cấu hình màn hình đầu tiên bằng hằng số tĩnh từ AppRoutes
       initialRoute: AppRoutes.splash, 
@@ -24,4 +25,4 @@ class MyApp extends StatelessWidget {
       routes: AppRoutes.getRoutes(),
     );
   }
-}
+}

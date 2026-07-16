@@ -1,8 +1,12 @@
 import 'dart:io';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'data/post_service.dart';
+import 'data/user_service.dart';
+import 'data/theme_manager.dart';
 
 class CommunityScreen extends StatefulWidget {
   const CommunityScreen({super.key});
@@ -16,6 +20,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
   final TextEditingController _commentController = TextEditingController();
   final ImagePicker _picker = ImagePicker();
   XFile? _pickedFile;
+  
+  final PostService _postService = PostService();
+  bool _isLoading = false;
 
   // Danh sách dữ liệu bài đăng động (State)
   final List<Map<String, dynamic>> _posts = [
@@ -48,8 +55,56 @@ class _CommunityScreenState extends State<CommunityScreen> {
     },
   ];
 
-  // CHỨC NĂNG: Thả tim bài viết
-  void _toggleLike(int index) {
+  @override
+  void initState() {
+    super.initState();
+    _loadPosts();
+  }
+
+  Future<void> _loadPosts() async {
+    setState(() {
+      _isLoading = true;
+    });
+    final apiPosts = await _postService.getAll();
+    setState(() {
+      _isLoading = false;
+      if (apiPosts.isNotEmpty) {
+        _posts.clear();
+        for (var p in apiPosts) {
+          _posts.add({
+            'id': p['id'],
+            'author': p['author'],
+            'avatarId': (p['author'] ?? 'U').toString().substring(0, 1).toUpperCase(),
+            'content': p['content'],
+            'isAsset': p['isAsset'] ?? false,
+            'postImage': p['postImage'],
+            'likes': p['likes'] ?? 0,
+            'isLiked': p['isLiked'] ?? false,
+            'time': p['time'] ?? '',
+            'comments': p['comments'] ?? []
+          });
+        }
+      }
+    });
+  }
+
+  // CHỨC NĂNG: Thả tim bài viết qua API
+  void _toggleLike(int index) async {
+    final postId = _posts[index]['id'];
+    if (postId == null || postId.toString().startsWith('post_')) {
+      // Mock posts on local fallback
+      setState(() {
+        if (_posts[index]['isLiked']) {
+          _posts[index]['isLiked'] = false;
+          _posts[index]['likes']--;
+        } else {
+          _posts[index]['isLiked'] = true;
+          _posts[index]['likes']++;
+        }
+      });
+      return;
+    }
+
     setState(() {
       if (_posts[index]['isLiked']) {
         _posts[index]['isLiked'] = false;
@@ -59,6 +114,20 @@ class _CommunityScreenState extends State<CommunityScreen> {
         _posts[index]['likes']++;
       }
     });
+
+    final res = await _postService.toggleLike(postId.toString());
+    if (!res['success']) {
+      // Revert if API failed
+      setState(() {
+        if (_posts[index]['isLiked']) {
+          _posts[index]['isLiked'] = false;
+          _posts[index]['likes']--;
+        } else {
+          _posts[index]['isLiked'] = true;
+          _posts[index]['likes']++;
+        }
+      });
+    }
   }
 
   // CHỨC NĂNG: Chia sẻ bài viết – tạo URL & hiện Bottom Sheet
@@ -71,7 +140,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF3D2658),
+      backgroundColor: ThemeManager.getGradientColors().first,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(25)),
       ),
@@ -114,7 +183,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.link_rounded, color: Color(0xFFC1498C), size: 20),
+                    Icon(Icons.link_rounded, color: ThemeManager.getGradientColors().last, size: 20),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
@@ -150,7 +219,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                           Text('Đã sao chép liên kết vào clipboard!'),
                         ],
                       ),
-                      backgroundColor: const Color(0xFF3D2658),
+                      backgroundColor: ThemeManager.getGradientColors().first,
                       behavior: SnackBarBehavior.floating,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
@@ -279,12 +348,155 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
+  void _showReportDialog(String? postId) {
+    if (postId == null) return;
+
+    final List<String> availableReasons = [
+      "Nội dung nhạy cảm, đồi trụy",
+      "Spam, quảng cáo rác",
+      "Ngôn từ kích động thù địch, xúc phạm",
+      "Thông tin sai sự thật, lừa đảo",
+      "Lý do khác"
+    ];
+
+    List<String> selectedReasons = [];
+    final TextEditingController descriptionController = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              backgroundColor: ThemeManager.getGradientColors().first,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              title: const Row(
+                children: [
+                  Icon(Icons.report, color: Colors.amberAccent, size: 24),
+                  SizedBox(width: 8),
+                  Text(
+                    'Tố Cáo Bài Viết',
+                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18),
+                  ),
+                ],
+              ),
+              content: SingleChildScrollView(
+                child: SizedBox(
+                  width: double.maxFinite,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Chọn lý do tố cáo bài viết này:',
+                        style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w500),
+                      ),
+                      const SizedBox(height: 12),
+                      ...availableReasons.map((reason) {
+                        final isChecked = selectedReasons.contains(reason);
+                        return CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(reason, style: const TextStyle(color: Colors.white, fontSize: 14)),
+                          value: isChecked,
+                          activeColor: Colors.amber,
+                          checkColor: Colors.black,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          onChanged: (val) {
+                            setDialogState(() {
+                              if (val == true) {
+                                selectedReasons.add(reason);
+                              } else {
+                                selectedReasons.remove(reason);
+                              }
+                            });
+                          },
+                        );
+                      }).toList(),
+                      const SizedBox(height: 16),
+                      const Text(
+                        'Mô tả chi tiết thêm (nếu có):',
+                        style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w500),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: descriptionController,
+                        maxLines: 3,
+                        style: const TextStyle(color: Colors.white, fontSize: 14),
+                        decoration: InputDecoration(
+                          hintText: 'Nhập mô tả của bạn...',
+                          hintStyle: const TextStyle(color: Colors.white30, fontSize: 13),
+                          fillColor: Colors.white.withOpacity(0.06),
+                          filled: true,
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: Colors.amber),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Hủy', style: TextStyle(color: Colors.white70)),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.amber,
+                    foregroundColor: Colors.black,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: () async {
+                    if (selectedReasons.isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Vui lòng chọn ít nhất một lý do!')),
+                      );
+                      return;
+                    }
+                    Navigator.pop(context);
+
+                    final result = await UserService().submitReport(
+                      postId,
+                      selectedReasons,
+                      descriptionController.text,
+                    );
+
+                    if (result['success'] == true) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(result['message'] ?? 'Đã gửi tố cáo thành công!')),
+                        );
+                      }
+                    } else {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(result['message'] ?? 'Gửi tố cáo thất bại!')),
+                        );
+                      }
+                    }
+                  },
+                  child: const Text('Gửi tố cáo', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
   // CHỨC NĂNG: Hiển thị Bottom Sheet Bình luận
   void _showCommentsBottomSheet(int postIndex) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF3D2658),
+      backgroundColor: ThemeManager.getGradientColors().first,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(25)),
       ),
@@ -384,18 +596,43 @@ class _CommunityScreenState extends State<CommunityScreen> {
                       ),
                       const SizedBox(width: 8),
                       IconButton(
-                        icon: const Icon(Icons.send, color: Color(0xFFC1498C)),
-                        onPressed: () {
-                          if (_commentController.text.trim().isNotEmpty) {
+                        icon: Icon(Icons.send, color: ThemeManager.getGradientColors().last),
+                        onPressed: () async {
+                          final text = _commentController.text.trim();
+                          if (text.isEmpty) return;
+
+                          final postId = _posts[postIndex]['id'];
+                          if (postId == null || postId.toString().startsWith('post_')) {
                             setState(() {
                               setModalState(() {
                                 comments.add({
                                   'user': 'Bạn (Me)',
-                                  'text': _commentController.text.trim(),
+                                  'text': text,
                                 });
                               });
                             });
                             _commentController.clear();
+                            return;
+                          }
+
+                          final res = await _postService.addComment(postId.toString(), text);
+                          if (res['success']) {
+                            setState(() {
+                              setModalState(() {
+                                comments.clear();
+                                for (var c in res['comments']) {
+                                  comments.add({
+                                    'user': c['user'],
+                                    'text': c['text'],
+                                  });
+                                }
+                              });
+                            });
+                            _commentController.clear();
+                          } else {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(res['message'] ?? 'Bình luận thất bại!')),
+                            );
                           }
                         },
                       ),
@@ -411,16 +648,28 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
-  // Hàm render hình ảnh linh hoạt tự động nhận diện Web/Mobile
+  // Hàm render hình ảnh linh hoạt tự động nhận diện Web/Mobile/Base64
   Widget _renderPostImage(dynamic postImage, bool isAsset) {
     if (postImage == null) return const SizedBox();
     if (isAsset) {
       return Image.asset(postImage, fit: BoxFit.contain);
     } else {
-      if (kIsWeb) {
-        return Image.network(postImage, fit: BoxFit.contain);
+      final String imageStr = postImage.toString();
+      if (imageStr.startsWith('http') || imageStr.startsWith('https')) {
+        return Image.network(imageStr, fit: BoxFit.contain);
+      } else if (imageStr.startsWith('data:image') || (!imageStr.contains('/') && !imageStr.contains('\\') && imageStr.length > 100)) {
+        try {
+          final cleanBase64 = imageStr.contains(',') ? imageStr.split(',')[1] : imageStr;
+          return Image.memory(base64Decode(cleanBase64), fit: BoxFit.contain);
+        } catch (e) {
+          return const Icon(Icons.broken_image, color: Colors.white30, size: 50);
+        }
       } else {
-        return Image.file(File(postImage), fit: BoxFit.contain);
+        if (kIsWeb) {
+          return Image.network(imageStr, fit: BoxFit.contain);
+        } else {
+          return Image.file(File(imageStr), fit: BoxFit.contain);
+        }
       }
     }
   }
@@ -444,7 +693,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
             }
 
             return AlertDialog(
-              backgroundColor: const Color(0xFF3D2658),
+              backgroundColor: ThemeManager.getGradientColors().first,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
               title: const Text('Tạo bài viết mới', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
               content: SingleChildScrollView(
@@ -510,26 +759,38 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   child: const Text('Hủy', style: TextStyle(color: Colors.white60)),
                 ),
                 ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFC1498C), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
-                  onPressed: () {
-                    if (_postController.text.trim().isNotEmpty || _pickedFile != null) {
-                      setState(() {
-                        _posts.insert(0, {
-                          'id': 'post_${DateTime.now().millisecondsSinceEpoch}',
-                          'author': 'Bạn (Me)',
-                          'avatarId': 'U',
-                          'content': _postController.text.trim(),
-                          'isAsset': false,
-                          'postImage': _pickedFile?.path,
-                          'likes': 0,
-                          'isLiked': false,
-                          'time': 'Just now',
-                          'comments': <Map<String, String>>[]
-                        });
-                      });
+                  style: ElevatedButton.styleFrom(backgroundColor: ThemeManager.getGradientColors().last, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+                  onPressed: () async {
+                    final content = _postController.text.trim();
+                    if (content.isEmpty && _pickedFile == null) return;
+
+                    Navigator.pop(context);
+
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Đang đăng bài viết...')),
+                    );
+
+                    String? base64Image;
+                    if (_pickedFile != null) {
+                      try {
+                        final bytes = await File(_pickedFile!.path).readAsBytes();
+                        base64Image = 'data:image/png;base64,${base64Encode(bytes)}';
+                      } catch (e) {
+                        // fallback
+                      }
+                    }
+
+                    final res = await _postService.create(content, base64Image);
+                    if (res['success']) {
                       _postController.clear();
-                      Navigator.pop(context);
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đăng bài thành công! 🎉')));
+                      _loadPosts();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Đăng bài thành công! 🎉')),
+                      );
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(res['message'] ?? 'Đăng bài thất bại!')),
+                      );
                     }
                   },
                   child: const Text('Đăng bài', style: TextStyle(color: Colors.white)),
@@ -554,28 +815,32 @@ class _CommunityScreenState extends State<CommunityScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Community Space', style: TextStyle(color: Colors.white, fontStyle: FontStyle.italic)),
-        backgroundColor: const Color(0xFF3D2658),
+        backgroundColor: ThemeManager.getGradientColors().first,
         iconTheme: const IconThemeData(color: Colors.white),
         elevation: 0,
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: _showCreatePostDialog,
-        backgroundColor: const Color(0xFFC1498C),
+        backgroundColor: ThemeManager.getGradientColors().last,
         child: const Icon(Icons.add, color: Colors.white, size: 28),
       ),
       body: Container(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [Color(0xFF3D2658), Color(0xFF6B2F68), Color(0xFF9E3F7C)],
+            colors: ThemeManager.getGradientColors(),
           ),
         ),
-        child: _posts.isEmpty
+        child: _isLoading
             ? const Center(
-                child: Text('Chưa có bài đăng nào trong cộng đồng.', style: TextStyle(color: Colors.white60)),
+                child: CircularProgressIndicator(color: Colors.white),
               )
-            : ListView.builder(
+            : _posts.isEmpty
+                ? const Center(
+                    child: Text('Chưa có bài đăng nào trong cộng đồng.', style: TextStyle(color: Colors.white60)),
+                  )
+                : ListView.builder(
                 padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 10.0),
                 itemCount: _posts.length,
                 itemBuilder: (context, index) {
@@ -598,7 +863,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                               Row(
                                 children: [
                                   CircleAvatar(
-                                    backgroundColor: const Color(0xFFC1498C).withOpacity(0.4),
+                                    backgroundColor: ThemeManager.getGradientColors().last.withOpacity(0.4),
                                     child: Text(item['avatarId'], style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                                   ),
                                   const SizedBox(width: 12),
@@ -620,6 +885,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
                                 onSelected: (value) {
                                   if (value == 'delete') {
                                     _deletePost(index);
+                                  } else if (value == 'report') {
+                                    _showReportDialog(item['id']);
                                   }
                                 },
                                 itemBuilder: (BuildContext context) {
@@ -639,13 +906,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
                                       )
                                     else
                                       PopupMenuItem<String>(
-                                        enabled: false, // Làm mờ, không cho ấn bài người khác
+                                        enabled: true,
                                         value: 'report',
                                         child: Row(
                                           children: const [
-                                            Icon(Icons.report_problem_outlined, color: Colors.white38, size: 20),
+                                            Icon(Icons.report_gmailerrorred, color: Colors.amberAccent, size: 20),
                                             SizedBox(width: 8),
-                                            Text('Bài viết của người khác', style: TextStyle(color: Colors.white38, fontSize: 14)),
+                                            Text('Tố cáo', style: TextStyle(color: Colors.white, fontSize: 14)),
                                           ],
                                         ),
                                       ),

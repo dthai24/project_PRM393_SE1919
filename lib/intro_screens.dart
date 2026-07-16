@@ -1,22 +1,20 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'data/auth_service.dart'; 
-import 'routes/app_routes.dart'; // ĐÃ THÊM: Import hệ thống định tuyến mới
+import 'data/session_manager.dart';
+import 'routes/app_routes.dart';
+import 'data/theme_manager.dart'; // ĐÃ THÊM: Import hệ thống định tuyến mới
 
 // Định nghĩa Background Gradient dùng chung cho toàn hệ thống
-const BoxDecoration kSuwashBackground = BoxDecoration(
-  gradient: LinearGradient(
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
-    colors: [
-      Color(0xFF3D2658), // Tím đậm
-      Color(0xFF6B2F68), // Tím trung tính
-      Color(0xFF9E3F7C), // Hồng tím
-      Color(0xFFC1498C), // Hồng neon
-    ],
-    stops: [0.1, 0.4, 0.7, 1.0],
-  ),
-);
+BoxDecoration get kSuwashBackground {
+  return BoxDecoration(
+    gradient: LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: ThemeManager.getGradientColors(),
+    ),
+  );
+}
 
 // ==========================================
 // 1. SPLASH SCREEN (MÀN HÌNH CHÀO)
@@ -32,9 +30,24 @@ class _SplashScreenState extends State<SplashScreen> {
   @override
   void initState() {
     super.initState();
-    Timer(const Duration(milliseconds: 2500), () {
-      // ĐÃ SỬA: Dùng AppRoutes thay vì viết chuỗi thô
-      Navigator.pushReplacementNamed(context, AppRoutes.login);
+    _checkAuth();
+  }
+
+  void _checkAuth() {
+    Timer(const Duration(milliseconds: 2500), () async {
+      final isLoggedIn = await SessionManager.isLoggedIn();
+      if (!mounted) return;
+      if (isLoggedIn) {
+        final role = await SessionManager.getRole();
+        if (!mounted) return;
+        if (role == 'admin') {
+          Navigator.pushReplacementNamed(context, AppRoutes.adminDashboard);
+        } else {
+          Navigator.pushReplacementNamed(context, AppRoutes.homepage);
+        }
+      } else {
+        Navigator.pushReplacementNamed(context, AppRoutes.login);
+      }
     });
   }
 
@@ -137,6 +150,96 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
+  void _showForgotPasswordDialog() {
+    final TextEditingController emailResetController = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: ThemeManager.getGradientColors().first,
+        title: const Text('Khôi phục mật khẩu', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Nhập email tài khoản của bạn để khôi phục. Mật khẩu mới ngẫu nhiên sẽ được gửi về email đó.',
+              style: TextStyle(color: Colors.white70, fontSize: 13),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: emailResetController,
+              style: const TextStyle(color: Colors.white),
+              decoration: InputDecoration(
+                hintText: 'Email',
+                hintStyle: const TextStyle(color: Colors.white30),
+                prefixIcon: const Icon(Icons.email_outlined, color: Colors.white70),
+                filled: true,
+                fillColor: Colors.white.withOpacity(0.08),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Huỷ', style: TextStyle(color: Colors.white60)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: ThemeManager.getGradientColors().last,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            onPressed: () async {
+              String email = emailResetController.text.trim();
+              if (email.isEmpty) return;
+              Navigator.pop(context); // Close dialog
+              
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Đang xử lý yêu cầu...')),
+              );
+              
+              final res = await _authService.forgotPassword(email);
+              
+              if (!context.mounted) return;
+              if (res['success']) {
+                // If in dev mode with no SMTP configured, show the dev password
+                if (res['devPassword'] != null) {
+                  showDialog(
+                    context: context,
+                    builder: (context) => AlertDialog(
+                      backgroundColor: ThemeManager.getGradientColors().first,
+                      title: const Text('🔑 Dev Mode Info', style: TextStyle(color: Colors.amber, fontWeight: FontWeight.bold)),
+                      content: Text(
+                        'Do chưa cấu hình SMTP Email trên server, mật khẩu mới của bạn là:\n\n${res['devPassword']}\n\n(Bạn có thể sao chép mật khẩu này để đăng nhập).',
+                        style: const TextStyle(color: Colors.white, fontSize: 14),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text('OK', style: TextStyle(color: Colors.amber)),
+                        ),
+                      ],
+                    ),
+                  );
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(res['message'])),
+                  );
+                }
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(res['message'])),
+                );
+              }
+            },
+            child: const Text('Gửi yêu cầu', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -187,7 +290,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   Align(
                     alignment: Alignment.centerRight,
                     child: TextButton(
-                      onPressed: () {},
+                      onPressed: _showForgotPasswordDialog,
                       child: Text(
                         'Forgot password?',
                         style: TextStyle(color: Colors.white.withOpacity(0.8), fontSize: 13),
@@ -249,13 +352,28 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _isLoading = false;
 
   void _handleRegister() async {
+    String username = _usernameController.text.trim();
     String email = _emailController.text.trim();
     String password = _passwordController.text.trim();
     String confirmPassword = _confirmPasswordController.text.trim();
 
-    if (email.isEmpty || password.isEmpty || confirmPassword.isEmpty) {
+    if (username.isEmpty || email.isEmpty || password.isEmpty || confirmPassword.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Vui lòng điền đầy đủ các thông tin bắt buộc!')),
+      );
+      return;
+    }
+
+    if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(email)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Định dạng email không hợp lệ!')),
+      );
+      return;
+    }
+
+    if (password.length < 6) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Mật khẩu phải chứa ít nhất 6 ký tự!')),
       );
       return;
     }
@@ -271,7 +389,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       _isLoading = true;
     });
 
-    var result = await _authService.register(email, password);
+    var result = await _authService.register(email, password, username);
 
     setState(() {
       _isLoading = false;
@@ -411,20 +529,24 @@ Widget _buildGlassTextField({
 }
 
 Widget _buildGradientButton({required String text, required VoidCallback onPressed}) {
+  final themeColors = ThemeManager.getGradientColors();
+  final primaryColor = themeColors.length > 2 ? themeColors[2] : themeColors.last;
+  final secondaryColor = themeColors.last;
+
   return Container(
     width: double.infinity,
     height: 54,
     decoration: BoxDecoration(
-      gradient: const LinearGradient(
+      gradient: LinearGradient(
         colors: [
-          Color(0xFFC84583),
-          Color(0xFFDF528A),
+          primaryColor,
+          secondaryColor,
         ],
       ),
       borderRadius: BorderRadius.circular(20),
       boxShadow: [
         BoxShadow(
-          color: const Color(0xFFC84583).withOpacity(0.3),
+          color: primaryColor.withOpacity(0.3),
           blurRadius: 10,
           offset: const Offset(0, 5),
         )
